@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package minietcd;
+
+// ---------------------------------------------------------------------------
+// Client-facing KV API (etcd-style: one client port per node, any node can
+// receive a request; non-leaders reply NOT_LEADER with a leader hint).
+// ---------------------------------------------------------------------------
+
+// Note: the raft log entry payload (the "command") uses a hand-rolled binary
+// codec (src/server/command.h), not protobuf — the consensus core and state
+// machine have zero dependency on the wire format. client_id/seq in the
+// requests below implement exactly-once apply semantics for client retries
+// (see docs/DESIGN.md, "Session-based deduplication").
+
+enum ReadMode {
+  // Served by the leader after a ReadIndex quorum round; never stale.
+  LINEARIZABLE = 0;
+  // Served locally by any node from its applied state; may be stale.
+  SERIALIZABLE = 1;
+}
+
+message ErrorInfo {
+  enum Code {
+    OK = 0;
+    NOT_LEADER = 1;   // retry against leader_addr
+    TIMEOUT = 2;      // proposal did not commit in time (e.g. lost quorum)
+    UNAVAILABLE = 3;  // no leader known / election in progress
+    INTERNAL = 4;
+  }
+  Code code = 1;
+  string message = 2;
+  uint32 leader_id = 3;    // best-effort leader hint (0 = unknown)
+  string leader_addr = 4;  // client address of the hinted leader
+}
+
+message PutRequest {
+  bytes key = 1;
+  bytes value = 2;
+  fixed64 client_id = 3;
+  uint64 seq = 4;
+}
+message PutResponse {
+  ErrorInfo error = 1;
+}
+
+message GetRequest {
+  bytes key = 1;
+  ReadMode mode = 2;
+}
+message GetResponse {
+  ErrorInfo error = 1;
+  bool found = 2;
+  bytes value = 3;
+}
+
+message DeleteRequest {
+  bytes key = 1;
+  fixed64 client_id = 2;
+  uint64 seq = 3;
+}
+message DeleteResponse {
+  ErrorInfo error = 1;
+}
+
+message KeyValue {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+// Half-open range [start, end); empty end = scan to the last key.
+message RangeRequest {
+  bytes start = 1;
+  bytes end = 2;
+  uint32 limit = 3;  // 0 = no limit
+  ReadMode mode = 4;
+}
+message RangeResponse {
+  ErrorInfo error = 1;
+  repeated KeyValue kvs = 2;
+  bool more = 3;  // true if truncated by limit
+}
+
+message StatusRequest {}
+message StatusResponse {
+  uint32 id = 1;
+  string role = 2;  // "leader" | "follower" | "candidate"
+  uint64 term = 3;
+  uint32 leader_id = 4;
+  string leader_addr = 5;
+  uint64 commit_index = 6;
+  uint64 applied_index = 7;
+  uint64 last_log_index = 8;
+  uint64 snapshot_index = 9;   // last log index covered by a snapshot
+  uint64 raft_log_entries = 10;
+  string storage_stats = 11;   // human-readable LSM level stats
+}
+
+service KV {
+  rpc Put(PutRequest) returns (PutResponse);
+  rpc Get(GetRequest) returns (GetResponse);
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  rpc Range(RangeRequest) returns (RangeResponse);
+  rpc Status(StatusRequest) returns (StatusResponse);
+}

@@ -1,0 +1,15 @@
+build/
+data/
+logs/
+test-tmp/
+bench-engine/
+bench-raft/
+*.o
+*.a
+*.log
+.cache/
+compile_commands.json
+.vscode/
+.idea/
+__pycache__/
+bench-results/

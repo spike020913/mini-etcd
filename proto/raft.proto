@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package minietcd.raftpb;
+
+// ---------------------------------------------------------------------------
+// Raft peer-to-peer protocol (one peer port per node).
+// Field semantics follow the Raft paper (Ongaro & Ousterhout, 2014) with two
+// extensions: PreVote (thesis §9.6) and accelerated log backtracking
+// (conflict_index / conflict_term).
+// ---------------------------------------------------------------------------
+
+message LogEntry {
+  uint64 term = 1;
+  uint64 index = 2;
+  bytes data = 3;  // serialized minietcd.Command
+}
+
+message RequestVoteRequest {
+  uint64 term = 1;
+  uint32 candidate_id = 2;
+  uint64 last_log_index = 3;
+  uint64 last_log_term = 4;
+  // PreVote probe: does not disturb the cluster. The sender has NOT
+  // incremented its term; `term` is the term it *would* campaign at.
+  bool pre_vote = 5;
+}
+
+message RequestVoteResponse {
+  uint64 term = 1;
+  bool vote_granted = 2;
+}
+
+message AppendEntriesRequest {
+  uint64 term = 1;
+  uint32 leader_id = 2;
+  uint64 prev_log_index = 3;
+  uint64 prev_log_term = 4;
+  repeated LogEntry entries = 5;  // empty = heartbeat
+  uint64 leader_commit = 6;
+}
+
+message AppendEntriesResponse {
+  uint64 term = 1;
+  bool success = 2;
+  // Accelerated backtracking on log conflicts, so a lagging follower is
+  // caught up in O(#terms) round trips instead of O(#entries):
+  //  - follower's log too short: conflict_index = lastLogIndex + 1, term = 0
+  //  - term mismatch at prev_log_index: conflict_term = that term,
+  //    conflict_index = first index the follower stores for that term
+  uint64 conflict_index = 3;
+  uint64 conflict_term = 4;
+  // On success: index of the last entry known replicated (prev + #entries),
+  // so stale/reordered responses can never regress match_index.
+  uint64 match_index = 5;
+}
+
+// Snapshots are transferred as one packed file in sequential chunks.
+message InstallSnapshotRequest {
+  uint64 term = 1;
+  uint32 leader_id = 2;
+  uint64 last_included_index = 3;
+  uint64 last_included_term = 4;
+  uint64 offset = 5;
+  bytes data = 6;
+  bool done = 7;
+}
+
+message InstallSnapshotResponse {
+  uint64 term = 1;
+  // Next chunk offset the follower expects (for retry after a dropped chunk).
+  uint64 next_offset = 2;
+}
+
+service RaftService {
+  rpc RequestVote(RequestVoteRequest) returns (RequestVoteResponse);
+  rpc AppendEntries(AppendEntriesRequest) returns (AppendEntriesResponse);
+  rpc InstallSnapshot(InstallSnapshotRequest) returns (InstallSnapshotResponse);
+}
